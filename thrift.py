@@ -70,7 +70,8 @@ class Thrift:
 
     # ── Public API ────────────────────────────────────────────────────
 
-    def answer(self, query: str, context: str = "", record_history: bool = True) -> QueryRun:
+    def answer(self, query: str, context: str = "", record_history: bool = True,
+               time_budget_remaining: float = None) -> QueryRun:
         """
         Run a single query through the full pipeline.
         Always returns a QueryRun -- never raises. A completely malformed
@@ -90,7 +91,9 @@ class Thrift:
             subtasks = [SubTask(query)]
 
         try:
-            cascade_results = self.cascade.run_all(subtasks, context=context)
+            cascade_results = self.cascade.run_all(
+                subtasks, context=context, time_budget_remaining=time_budget_remaining
+            )
         except Exception as e:
             # Should not happen -- cascade.run() already guards every subtask --
             # but guard the whole-list call too, since a future change to

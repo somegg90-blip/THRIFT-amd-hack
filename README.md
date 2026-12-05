@@ -12,7 +12,7 @@ A compound request like *"Explain how transformers work and write a Python funct
 
 When routing to the paid API, THRIFT employs two additional layers of intelligence:
 
-- **Smart Model Selection** — automatically sorts `ALLOWED_MODELS` by parameter size and tries the cheapest sufficient model first
+- **Smart Model Selection** — routes each task using intent-based priority lists over `ALLOWED_MODELS`, trying the cheapest sufficient model first with automatic fallback
 - **Specialized Prompts** — injects task-specific system prompts that force concise, perfectly-formatted outputs and stop reasoning models from thinking out loud and wasting tokens
 
 ---
@@ -26,7 +26,7 @@ Query
                           ├─ Tier 0: Rule-based heuristic   (Free, instant — safe AST arithmetic, no eval())
                           ├─ Tier 1: Small local model       (Free — skipped in prod to guarantee <60s on 2 vCPU)
                           └─ Tier 2: Fireworks Remote API    (Smart routing — paid, last resort)
-                             ├─ Model Priority Sorting       (Cheapest model first, based on param count)
+                             ├─ Model Priority Sorting       (cheapest sufficient model first, by intent)
                              ├─ Specialized Prompts          (JSON-only for NER, one-word for sentiment, etc.)
                              └─ Automatic Fallback           (404/400 → instantly tries next model in list)
        └─ Reassembler   (Stitches subtask answers into one coherent response)
@@ -37,7 +37,7 @@ Query
 ## 🏆 Key Winning Features
 
 ### 1. Intent-Based Smart Model Routing
-Parses the `ALLOWED_MODELS` environment variable at runtime, sorts models by parameter count extracted from their names, and routes each task to the smallest model capable of handling it. Cheaper models = fewer tokens = higher leaderboard rank.
+Parses the `ALLOWED_MODELS` environment variable at runtime and routes each task through intent-based priority lists (`EASY_TASK_MODELS` / `HARD_TASK_MODELS`), trying the cheapest sufficient model first and falling back to the remaining permitted models. Cheaper models = fewer tokens = higher leaderboard rank.
 
 ### 2. Specialized Prompts for Token Efficiency
 THRIFT analyses query intent before calling the API and injects strict system prompts tailored to each category:

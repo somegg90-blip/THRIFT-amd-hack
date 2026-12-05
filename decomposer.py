@@ -8,7 +8,12 @@ Only decompose when we have HIGH confidence the subtasks are independent.
 
 import re
 from typing import List, Optional
-from config import INTENT_KEYWORDS, MIN_SUBTASK_LENGTH, MAX_SUBTASKS
+from config import (
+    INTENT_KEYWORDS,
+    MIN_SUBTASK_LENGTH,
+    MIN_NUMBERED_SUBTASK_LENGTH,
+    MAX_SUBTASKS,
+)
 
 
 class SubTask:
@@ -51,14 +56,17 @@ class Decomposer:
         """
         self.total_count += 1
 
+        numbered = self._split_numbered_list(query)
         subtasks = (
-            self._split_numbered_list(query)
+            numbered
             or self._split_semicolons(query)
             or self._split_and_different_intents(query)
         )
 
+        # Numbered items are short but unambiguous; prose splits need longer parts.
+        min_len = MIN_NUMBERED_SUBTASK_LENGTH if numbered else MIN_SUBTASK_LENGTH
         # Validate: every subtask must be non-trivial
-        if subtasks and all(len(s.text) >= MIN_SUBTASK_LENGTH for s in subtasks):
+        if subtasks and all(len(s.text) >= min_len for s in subtasks):
             if len(subtasks) <= MAX_SUBTASKS:
                 self.split_count += 1
                 self.subtask_counts.append(len(subtasks))
@@ -139,33 +147,26 @@ class Decomposer:
 
     def _split_and_different_intents(self, query: str) -> Optional[List[SubTask]]:
         """
-        Split on 'and' ONLY when both sides carry clearly different intents.
-        "Explain X and write code for Y"   → split  (knowledge + generation)
-        "Explain X and its benefits"       → no split (same knowledge ask)
-        "Compare X and Y"                  → no split (single analysis ask)
+        Split on 'and' ONLY when every segment carries a clearly different,
+        recognizable intent.
+        "Explain X and write code for Y"   -> split (knowledge + generation)
+        "Explain X and its benefits"       -> no split (same knowledge ask)
+        "Compare X and Y"                  -> no split (single analysis ask)
+        Handles more than two segments as long as all intents are known and
+        distinct (e.g. "explain X and write code for Y and summarize Z").
         """
-        segments = re.split(r'\band\b', query, flags=re.IGNORECASE)
+        segments = [s.strip() for s in re.split(r'\band\b', query, flags=re.IGNORECASE)]
 
-        if len(segments) != 2:
+        if len(segments) < 2:
+            return None
+        if any(len(s) < MIN_SUBTASK_LENGTH for s in segments):
             return None
 
-        left  = segments[0].strip()
-        right = segments[1].strip()
-
-        if len(left) < MIN_SUBTASK_LENGTH or len(right) < MIN_SUBTASK_LENGTH:
-            return None
-
-        left_intent  = self._classify_intent(left)
-        right_intent = self._classify_intent(right)
-
-        if (left_intent != "unknown"
-                and right_intent != "unknown"
-                and left_intent != right_intent
-                and self._looks_independent(right)):
-            return [
-                SubTask(text=left,  intent=left_intent),
-                SubTask(text=right, intent=right_intent),
-            ]
+        intents = [self._classify_intent(s) for s in segments]
+        if (all(i != "unknown" for i in intents)
+                and len(set(intents)) == len(intents)
+                and all(self._looks_independent(s) for s in segments)):
+            return [SubTask(text=s, intent=i) for s, i in zip(segments, intents)]
         return None
 
     # ── Helpers ───────────────────────────────────────────────────────

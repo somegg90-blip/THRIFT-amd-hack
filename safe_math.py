@@ -31,6 +31,17 @@ _ALLOWED_UNARYOPS = {
 }
 
 _CANDIDATE_PATTERN = re.compile(r'[\d\.\s\+\-\*\/\%\^\(\)]{3,}')
+_WHOLE_EXPRESSION_RE = re.compile(r'[\d\.\s\+\-\*\/\%\^\(\)]+')
+_MATH_CUE_RE = re.compile(
+    r'\b(what is|calculate|compute|solve|evaluate|how much|how many|result|equals)\b|=',
+    re.IGNORECASE,
+)
+_LINEAR_RE = re.compile(
+    r'^\s*(?:solve\s+for\s+[a-z]\s*[:\-]?\s*)?'
+    r'([+-]?\d*\.?\d*)\s*\*?\s*([a-z])\s*'
+    r'(?:([+-]\s*\d*\.?\d+))?\s*=\s*([+-]?\d*\.?\d+)\s*$',
+    re.IGNORECASE,
+)
 _MAX_EXPONENT = 1000
 _MAX_RESULT_MAGNITUDE = 1e15
 
@@ -146,6 +157,28 @@ def _try_natural_language(text: str) -> Optional[float]:
     return None
 
 
+def _try_linear_equation(text: str) -> Optional[float]:
+    """Solve simple equations like '2x + 5 = 17' or 'solve for x: 3x - 4 = 11'."""
+    m = _LINEAR_RE.match(text.strip())
+    if not m:
+        return None
+    coeff_raw, _var, offset_raw, rhs_raw = m.groups()
+    try:
+        if coeff_raw in ("", "+"):
+            a = 1.0
+        elif coeff_raw == "-":
+            a = -1.0
+        else:
+            a = float(coeff_raw)
+        b = float(offset_raw.replace(" ", "")) if offset_raw else 0.0
+        c = float(rhs_raw)
+    except (TypeError, ValueError):
+        return None
+    if a == 0 or abs(c - b) > _MAX_RESULT_MAGNITUDE:
+        return None
+    return (c - b) / a
+
+
 def _format_result(result: float) -> str:
     """Format a float result cleanly — no unnecessary decimals."""
     if result == int(result) and abs(result) < 1e12:
@@ -155,7 +188,7 @@ def _format_result(result: float) -> str:
 
 def extract_and_evaluate(text: str) -> Optional[float]:
     """
-    Try natural language patterns first (squared, cubed, sqrt, etc.),
+    Try natural language patterns and simple linear equations first,
     then fall back to symbol-based arithmetic scanning.
     Returns None if no safely-evaluable expression is found.
     """
@@ -164,7 +197,16 @@ def extract_and_evaluate(text: str) -> Optional[float]:
     if nl_result is not None:
         return nl_result
 
-    # Symbol-based fallback
+    linear = _try_linear_equation(text)
+    if linear is not None:
+        return linear
+
+    # Symbol-based fallback: only when the whole input is an expression or the
+    # text explicitly asks for a calculation (avoids "I have 2 - 3 apples").
+    stripped = text.strip()
+    if not (_WHOLE_EXPRESSION_RE.fullmatch(stripped) or _MATH_CUE_RE.search(stripped)):
+        return None
+
     candidates = _CANDIDATE_PATTERN.findall(text)
     if not candidates:
         return None

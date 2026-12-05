@@ -11,6 +11,7 @@ rather than an empty result — graceful degradation beats a hard error.
 """
 
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -75,10 +76,12 @@ class Cascade:
 
     # ── Public API ────────────────────────────────────────────────────
 
-    def run(self, subtask: SubTask, context: str = "") -> CascadeResult:
+    def run(self, subtask: SubTask, context: str = "",
+            time_budget_remaining: float = None) -> CascadeResult:
         """
         Run a single subtask through the cascade.
         Always returns a CascadeResult — never raises.
+        `time_budget_remaining` (seconds) caps remote calls in batch mode.
         """
         self.total_subtasks += 1
         query = subtask.text
@@ -118,7 +121,10 @@ class Cascade:
         # ── Tier 2: Fireworks Remote API (last resort — costs tokens) ──
         tiers_attempted.append(2)
         # Pass the intent so Tier 2 can select the right model and use specialized prompts
-        r2 = self._safe_call(self.tier2.try_handle, query, context, intent=intent)
+        r2 = self._safe_call(
+            self.tier2.try_handle, query, context, intent=intent,
+            time_budget_remaining=time_budget_remaining,
+        )
         if consider(r2):
             return self._finalize(subtask, best_so_far, tiers_attempted, errors)
 
@@ -134,9 +140,17 @@ class Cascade:
         )
         return result
 
-    def run_all(self, subtasks: List[SubTask], context: str = "") -> List[CascadeResult]:
-        """Run the cascade over every subtask of a decomposed query."""
-        return [self.run(st, context) for st in subtasks]
+    def run_all(self, subtasks: List[SubTask], context: str = "",
+                time_budget_remaining: float = None) -> List[CascadeResult]:
+        """Run the cascade over every subtask, sharing the remaining time budget."""
+        started = time.time()
+        results = []
+        for st in subtasks:
+            remaining = None
+            if time_budget_remaining is not None:
+                remaining = max(0.0, time_budget_remaining - (time.time() - started))
+            results.append(self.run(st, context, time_budget_remaining=remaining))
+        return results
 
     # ── Internals ─────────────────────────────────────────────────────
 
@@ -161,8 +175,7 @@ class Cascade:
     ) -> CascadeResult:
         if result is None:
             # Every tier returned None/failed outright — total failure.
-            # Still return a well-formed result so callers never branch on None.
-            self.tier_usage_counts[tiers_attempted[-1] if tiers_attempted else 1] += 1
+            # Still return a well-formed result, but don't claim a tier answered.
             return CascadeResult(
                 subtask_text=subtask.text,
                 answer="",

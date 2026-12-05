@@ -27,10 +27,15 @@ def prewarm(model_name: Optional[str] = None):
         from models import prewarm
         prewarm()
     """
-    from config import LOCAL_MODEL_NAME
+    from config import SKIP_TIER_1
+
+    if SKIP_TIER_1:
+        logger.info("[models] Tier 1 disabled — pre-warm skipped.")
+        return None
+
     from tiers import TierOne
 
-    name = model_name or LOCAL_MODEL_NAME
+    name = model_name or "Qwen/Qwen2.5-1.5B-Instruct"
     logger.info(f"[models] Pre-warming local model: {name}")
     try:
         t1 = TierOne(model_name=name)

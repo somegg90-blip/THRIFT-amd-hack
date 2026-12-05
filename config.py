@@ -52,17 +52,19 @@ def get_sorted_models_by_intent(intent: str, available_models: list) -> list:
     remaining = [m for m in usable if m not in prioritized]
     return prioritized + remaining
 
-COMPLEX_INTENTS = {"generation", "computation", "analysis"}
-
 
 # ── Skip local model (CRITICAL for judging environment) ──
-SKIP_TIER_1 = True  # ALWAYS skip local model for submission
+# Defaults to True; the harness/Dockerfile can override with THRIFT_SKIP_TIER_1.
+SKIP_TIER_1 = os.getenv("THRIFT_SKIP_TIER_1", "true").strip().lower() in (
+    "1", "true", "yes", "on"
+)
 
 # ── Cascade Thresholds ──
 CONFIDENCE_THRESHOLD = 0.65
 
 # ── Decomposition ──
 MIN_SUBTASK_LENGTH = 19
+MIN_NUMBERED_SUBTASK_LENGTH = 12  # numbered items are short but unambiguous
 MAX_SUBTASKS = 9
 
 # ── Intent Keywords ──
@@ -91,11 +93,24 @@ MIN_ANSWER_LENGTH = 3
 # ── Tier 2 Fireworks ──
 FIREWORKS_MAX_TOKENS_SIMPLE = 320
 FIREWORKS_MAX_TOKENS_COMPLEX = 1100
+# Detected task types override the generic caps above (token efficiency).
+FIREWORKS_TASK_TOKEN_CAPS = {
+    "ner": 300,
+    "sentiment": 20,
+    "code": 800,
+    "math": 200,
+    "summary": 150,
+    "reasoning": 300,
+}
 FIREWORKS_TEMPERATURE = 0.1
 FIREWORKS_TIMEOUT_SEC = 30
 FIREWORKS_MAX_RETRIES = 2
 FIREWORKS_RETRY_BACKOFF_BASE = 1.5
 TIER2_MAX_TOTAL_ATTEMPTS = 3
+
+# ── Batch-run safety ──
+# Leave a margin under the grading environment's 10-minute limit.
+RUN_TIME_BUDGET_SEC = float(os.getenv("RUN_TIME_BUDGET_SEC", "540"))
 
 # ── Eval harness ──
 THRESHOLD_SWEEP_START = 0.40
